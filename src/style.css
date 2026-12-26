@@ -1,0 +1,228 @@
+:root {
+    --campus-width: 78rem;
+    --campus-card-min: 20rem;
+    --campus-metric-min: 9rem;
+    --campus-status-height: 17rem;
+    --campus-table-height: 58vh;
+    --campus-line: var(--border-width) solid var(--color-border-default);
+    --campus-rule: var(--border-width) solid var(--color-border-subtle);
+    --campus-glow: color-mix(in srgb, var(--color-accent) 9%, transparent);
+    --campus-meter: calc(var(--space-1) + var(--focus-width));
+    --campus-meter-width: 12rem;
+    --campus-section: clamp(var(--space-3), 2vw, var(--space-6));
+    --campus-status-icon: 1.75rem;
+    --campus-ease: var(--duration-fast) var(--ease-standard);
+    font: var(--font-size-md)/var(--line-height-normal) var(--font-family-sans);
+    color: var(--color-text-primary);
+    background: var(--color-bg-surface);
+    font-variant-numeric: tabular-nums;
+    scrollbar-color: var(--color-border-control) transparent;
+}
+
+* {box-sizing: border-box}
+body, h1, h2, h3, p, dl, dd {margin: 0}
+body {font-size: var(--font-size-md)}
+header {position: sticky; top: 0; background: var(--color-bg-surface); z-index: var(--z-toast)}
+@media (max-height: 30rem) {
+    header {position: static}
+}
+#root {
+    max-width: var(--campus-width);
+    margin: auto;
+    padding: var(--campus-section);
+    overflow-wrap: anywhere;
+}
+
+button, input, select {
+    max-width: 100%;
+    min-width: 0;
+    min-height: var(--size-control-md);
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-text-primary);
+    background: transparent;
+    border: var(--campus-line);
+    border-radius: var(--input-radius);
+    font: inherit;
+    font-weight: var(--font-weight-medium);
+    transition: background-color var(--campus-ease), color var(--campus-ease);
+}
+option {background: var(--color-bg-elevated)}
+button, select {cursor: pointer}
+button, .group, h3, .filters, label, .options, .pager, .heading, .row, .usage, .legend {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+button {justify-content: center}
+button:disabled, select:disabled {color: var(--color-text-disabled); cursor: default}
+button:hover:enabled {background: var(--color-bg-hover)}
+button:active:enabled {background: var(--color-bg-pressed)}
+button.primary {color: var(--color-on-accent); background: var(--color-accent); border-color: transparent}
+button.primary:hover:enabled {background: var(--color-accent-hover)}
+button.primary:disabled {background: var(--color-bg-disabled); color: var(--color-text-disabled)}
+:focus-visible {outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset)}
+svg {width: var(--size-icon-md); height: var(--size-icon-md); flex-shrink: 0}
+h1, h2, h3, b, strong {font-weight: var(--font-weight-semibold)}
+h1 {font-size: var(--font-size-2xl)}
+h2 {font-size: var(--font-size-lg)}
+h3 {font-size: var(--font-size-md)}
+.heading, .status, .filters, .pager {flex-wrap: wrap}
+.heading {justify-content: space-between}
+.group {flex-wrap: wrap; gap: var(--space-1)}
+.icontext {color: var(--color-text-secondary); border-color: transparent; padding-inline: var(--space-2)}
+.icontext svg {width: var(--size-icon-sm); height: var(--size-icon-sm)}
+time, small, .sub, .icontext, .legend {font-size: var(--font-size-sm); color: var(--color-text-secondary)}
+small {display: block; font-weight: var(--font-weight-regular)}
+nav {
+    margin-top: var(--space-3);
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    border-bottom: var(--campus-line);
+    gap: var(--space-1);
+}
+nav button {
+    border: none;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    min-height: var(--space-12);
+    padding: var(--space-2) 0;
+    color: var(--color-text-secondary);
+    box-shadow: inset 0 calc(-1 * var(--focus-width)) transparent;
+}
+nav button[aria-pressed=true] {
+    color: var(--color-accent);
+    box-shadow: inset 0 calc(-1 * var(--focus-width)) var(--color-accent);
+    font-weight: var(--font-weight-semibold);
+}
+.stack, .pane, .dining {display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4)}
+.pane {margin-top: var(--space-5)}
+.box {background: transparent; border: var(--campus-line); border-radius: var(--radius-md)}
+.filters {gap: var(--space-3)}
+label {font-size: var(--font-size-sm); color: var(--color-text-secondary); max-width: 100%; white-space: nowrap}
+label :is(input,select) {font-size: var(--font-size-md)}
+.options {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-subtle);
+}
+.options button {
+    flex: 1 0 auto;
+    padding-inline: var(--space-3);
+    min-height: var(--size-control-sm);
+    border: none;
+    color: var(--color-text-secondary);
+    border-radius: var(--radius-xs);
+}
+.options button[aria-pressed=true] {
+    color: var(--color-accent);
+    background: var(--color-bg-elevated);
+    box-shadow: var(--shadow-sm);
+    font-weight: var(--font-weight-semibold);
+}
+.scroll {overflow: auto; max-height: var(--campus-table-height); scrollbar-width: thin}
+table {border-collapse: separate; border-spacing: 0; width: 100%}
+th, td {text-align: left; padding: var(--space-3) var(--space-4); white-space: nowrap}
+th {font-weight: var(--font-weight-medium)}
+thead th {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+    background: var(--color-bg-subtle);
+    position: sticky;
+    top: 0;
+}
+tbody :is(td, th), .row + .row {border-top: var(--campus-rule)}
+tbody tr:hover, .row:hover {background: var(--color-bg-hover)}
+.next {color: var(--color-accent)}
+.income {color: var(--color-success)}
+.warning {color: var(--color-warning); font-size: var(--font-size-sm)}
+.metrics, .dining-grid {display: grid}
+.metrics {grid-template-columns: repeat(auto-fit, minmax(min(var(--campus-metric-min), 100%), 1fr))}
+.metrics div {padding: var(--space-4)}
+dt {font-size: var(--font-size-sm); color: var(--color-text-secondary)}
+dd, .departure strong {font-size: var(--font-size-2xl); font-weight: var(--font-weight-semibold)}
+dd, .departure {display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2)}
+.pager {justify-content: center; gap: var(--space-3)}
+.pager span {color: var(--color-text-secondary); font-size: var(--font-size-sm)}
+.departure {
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-5);
+}
+.departure strong {display: block; color: var(--color-accent); line-height: var(--line-height-tight)}
+.departure h3 {font-size: var(--font-size-lg); flex: 1; min-width: fit-content}
+.departure h3 svg {color: var(--color-icon-muted)}
+.row {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--space-3) var(--space-4)}
+.departures .row {grid-template-columns: repeat(3, 1fr) 1.7fr}
+.departures .row > :last-child {font-size: var(--font-size-sm); color: var(--color-text-secondary)}
+.next {background: var(--campus-glow); font-weight: var(--font-weight-semibold)}
+.dining-grid {grid-template-columns: repeat(auto-fit, minmax(min(100%, max(40%, var(--campus-card-min))), 1fr)); align-items: start; gap: var(--space-4)}
+.dining {padding: var(--space-4); align-content: start}
+.dining h3 {font-size: var(--font-size-lg)}
+.dining .heading span + span {color: var(--color-text-secondary); font-size: var(--font-size-sm)}
+.dining b {color: var(--color-text-primary); font-size: var(--font-size-md)}
+progress {
+    display: block;
+    width: 100%;
+    appearance: none;
+    height: var(--campus-meter);
+    overflow: hidden;
+    border: none;
+    border-radius: var(--radius-full);
+}
+.dining progress {margin-top: var(--space-2)}
+progress::-webkit-progress-bar {background: var(--color-bg-selected)}
+progress::-webkit-progress-value {background: var(--color-accent); border-radius: var(--radius-full)}
+.usage {justify-content: space-between}
+.usage progress {width: var(--campus-meter-width)}
+.rooms :is(td, th) {text-align: center; padding: var(--space-2) var(--space-1)}
+.rooms tr > :first-child {padding-inline: var(--space-3); position: sticky; left: 0; background: var(--color-bg-surface)}
+.rooms thead tr > :first-child {z-index: var(--z-dropdown); background: var(--color-bg-subtle)}
+.slot, .legend span::before {background: var(--color-success-subtle); color: var(--color-success); border-radius: var(--radius-xs)}
+.slot {display: inline-grid; place-items: center; width: var(--size-control-sm); height: var(--size-control-sm)}
+.legend span::before {
+    display: inline-block;
+    content: '';
+    width: var(--size-icon-sm);
+    height: var(--size-icon-sm);
+    margin-inline-end: var(--space-1);
+    vertical-align: middle;
+    background: var(--color-success);
+}
+.busy {background: var(--color-bg-selected); color: var(--color-text-muted)}
+.legend span + span::before {background: var(--color-border-control)}
+.status {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--campus-status-height);
+    gap: var(--space-3);
+    padding: var(--space-6);
+    color: var(--color-text-secondary);
+    text-align: center;
+}
+.status > svg {width: var(--campus-status-icon); height: var(--campus-status-icon); color: var(--color-icon-muted)}
+.status.error svg {color: var(--color-danger)}
+.status.refresh svg {animation: spin calc(6 * var(--duration-normal)) linear infinite; color: var(--color-accent)}
+@keyframes spin {to {transform: rotate(1turn)}}
+@media (max-width: 59rem) {
+    nav button {flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm)}
+}
+@media (max-width: 38rem) {
+    nav {grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); border: none}
+    nav button {border-radius: var(--radius-sm)}
+    nav button[aria-pressed=true] {box-shadow: none; background: var(--campus-glow)}
+    .filters {gap: var(--space-2)}
+    .filters label {flex-wrap: wrap; gap: var(--space-1)}
+    .icontext span, .usage progress {display: none}
+    .departures .row {grid-template-columns: repeat(3, minmax(0, 1fr))}
+    .departures .row > :last-child {grid-column: 1 / -1}
+    .departures .row.sub > :last-child {display: none}
+    .departure {padding: var(--space-3)}
+    th, td, .row {padding: var(--space-2)}
+    .rooms :is(td, th) {padding-inline: var(--space-1)}
+    .options button {padding-inline: var(--space-2)}
+}

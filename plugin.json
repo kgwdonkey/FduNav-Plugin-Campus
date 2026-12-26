@@ -1,0 +1,18 @@
+{
+  "apiVersion": 2,
+  "id": "io.github.kgwdonkey.campus",
+  "name": "校园服务",
+  "version": "1.0.0",
+  "description": "查询校车、空教室、食堂就餐指数、寝室用电、校园卡流水和成绩排名。需支持校园只读权限的 FduNav 桌面版。",
+  "campusAccess": [
+    "read"
+  ],
+  "pages": [
+    {
+      "id": "campus",
+      "title": "校园服务",
+      "entry": "index.html",
+      "icon": "compass"
+    }
+  ]
+}
