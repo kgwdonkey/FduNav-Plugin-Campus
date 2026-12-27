@@ -1,7 +1,7 @@
 import timetable from './shuttle-autumn.json' with {type: 'json'}
 import {isoDate} from './shared.ts'
 import {loadBus} from './travel.ts'
-import type {Bus, Sessions, Shuttle} from './types.ts'
+import type {Bus, CampusProvider, Shuttle} from './types.ts'
 
 const names: Record<string, string> = {handan: '邯郸', fenglin: '枫林', jiangwan: '江湾', zhangjiang: '张江'}
 const stops = [
@@ -49,7 +49,7 @@ function removeSuspendedTrips(rows: Bus[]) {
     })
 }
 
-export async function loadShuttle(sessions: Sessions, options: {date: string; mode: string; offline?: boolean}): Promise<Shuttle> {
+export async function loadShuttle(provider: CampusProvider, options: {date: string; mode: string; offline?: boolean}): Promise<Shuttle> {
     isoDate(options.date)
     const {mode, offline} = options
     if (!['今天', '明天', '工作日', '节假日'].includes(mode)) throw new Error('请选择校车班表。')
@@ -65,12 +65,12 @@ export async function loadShuttle(sessions: Sessions, options: {date: string; mo
         warnings.push('未登录，显示随包附带的常规班表。')
     } else {
         try {
-            rows = await loadBus(sessions, {holiday})
+            rows = await loadBus(provider, {holiday})
         } catch (error) {
             const reason = error instanceof Error ? error.message : ''
             if (reason === '查询已取消。') throw error
-            warnings.push(/登录|认证|权限|授权|验证/.test(reason)
-                ? '未能获取在线校车班表。请点击刷新并在校方窗口完成登录，当前使用本地班表。' : '未能获取在线校车班表，已切换到本地班表。')
+            warnings.push(reason.startsWith('校园网 VPN 插件服务不可用') ? reason : /登录|认证|权限|授权|验证/.test(reason)
+                ? '未能获取在线校车班表。请检查复旦账号登录状态和校园网连接后刷新，当前使用本地班表。' : '未能获取在线校车班表，已切换到本地班表。')
         }
     }
     const local = rows === undefined

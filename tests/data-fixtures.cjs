@@ -78,4 +78,34 @@ function fixture({url, body}) {
     throw Error('未定义的测试接口 ' + pathname)
 }
 
-module.exports = {fixture}
+function providerFixture(input) {
+    const {hostname, protocol, pathname, username, password, port, hash} = new URL(input.url)
+    if (protocol !== 'https:' || username || password || port || hash) throw Error('请求来源异常')
+    if (Object.keys(input).some(key => !['method', 'url', 'body'].includes(key))) throw Error('请求包含额外字段')
+    const post = ['/epay/consume/query', '/fudanbus/wap/default/lists', '/data_tables/ykt_xszsqyydqk.json',
+        '/data_tables/bks_xx_cj.json'].includes(pathname)
+    if (input.method !== (post ? 'POST' : 'GET') || post !== (typeof input.body === 'string'))
+        throw Error('请求方法或表单错误')
+    if (![
+        ['fdjwgl.fudan.edu.cn', '/student/for-std/'],
+        ['yzsfwapp.fudan.edu.cn', '/gsapp/sys/wdcjapp/'],
+        ['my.fudan.edu.cn', '/simple_list/'],
+        ['my.fudan.edu.cn', '/data_tables/'],
+        ['ecard.fudan.edu.cn', '/epay'],
+        ['classroom.campus.invalid', '/'],
+        ['zlapp.fudan.edu.cn', '/fudanelec/'],
+        ['zlapp.fudan.edu.cn', '/fudanbus/']
+    ].some(([site, prefix]) => hostname === site && pathname.startsWith(prefix))) throw Error('不支持的测试地址')
+    if (pathname.endsWith('/my-gpa/search')) {
+        const {data} = JSON.parse(fixture(input))
+        return JSON.stringify({count: 4, majorCount: 3, data: [
+            {...data[0], majorRank: 1, ordinal: 2, majorOrdinal: 1}
+        ]})
+    }
+    if (pathname === '/epay' || pathname.endsWith('/*default/index.do')) return ''
+    if (pathname === '/epay/consume/query' && new URLSearchParams(input.body).get('_csrf') !== 'session')
+        throw Error('校园卡校验值应由连接服务提供')
+    return fixture(input)
+}
+
+module.exports = {fixture, providerFixture}

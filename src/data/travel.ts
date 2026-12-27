@@ -1,5 +1,5 @@
 import {invalid, isoDate, list, obj, parse, read, readObject, text} from './shared.ts'
-import type {Bus, ClassroomQuery, Room, Sessions} from './types.ts'
+import type {Bus, ClassroomQuery, Room, CampusProvider} from './types.ts'
 
 const campusNames = ['邯郸', '枫林', '江湾', '张江']
 const campusBuildings = [
@@ -20,9 +20,9 @@ function busTime(value: unknown) {
     return match[1].padStart(2, '0') + ':' + match[2]
 }
 
-export async function loadBus(sessions: Sessions, {holiday}: {holiday: boolean}): Promise<Bus[]> {
+export async function loadBus(provider: CampusProvider, {holiday}: {holiday: boolean}): Promise<Bus[]> {
     const subject = '校车班表'
-    const data = await readObject(sessions, 'https://zlapp.fudan.edu.cn/fudanbus/wap/default/lists',
+    const data = await readObject(provider, 'https://zlapp.fudan.edu.cn/fudanbus/wap/default/lists',
         subject, {holiday: holiday ? '1' : '0'})
     const routes = list(obj(data.d, subject).data, subject)
     const result: Bus[] = []
@@ -59,15 +59,15 @@ function roomList(status: string) {
     return names
 }
 
-export async function loadClassrooms(sessions: Sessions, query: ClassroomQuery): Promise<Room[]> {
+export async function loadClassrooms(provider: CampusProvider, query: ClassroomQuery): Promise<Room[]> {
     isoDate(query.date)
     if (!buildings.some(b => b.code === query.building)) throw new Error('请选择有效的教学楼。')
     const root = 'https://classroom.campus.invalid/'
     const status = root + 'daystatus.asp?b=' + query.building + '&day=' + query.date
-    const rooms = roomList(await read(sessions, status, '教室列表'))
+    const rooms = roomList(await read(provider, status, '教室列表'))
     if (!rooms.size) return []
     const detail = root + '?b=' + query.building + '&c=&p=&day=' + query.date
-    const raw = (await read(sessions, detail, '教室占用情况')).replace(/\\(["'])/g, '$1')
+    const raw = (await read(provider, detail, '教室占用情况')).replace(/\\(["'])/g, '$1')
     const markers = [...raw.matchAll(/["']([cr])(\d{1,12})["']/g)]
     const result = new Map<string, Room>()
     for (const [index, marker] of markers.entries()) {

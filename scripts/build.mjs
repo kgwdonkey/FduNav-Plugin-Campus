@@ -15,7 +15,8 @@ const read = name => readFileSync(join(root, name))
 const manifest = JSON.parse(read('plugin.json'))
 assert.equal(manifest.version, JSON.parse(read('package.json')).version)
 assert.equal(manifest.apiVersion, 2)
-assert.deepEqual(manifest.campusAccess, ['read'])
+const providerId = 'io.github.kgwdonkey.campus-vpn'
+assert.deepEqual(manifest.dependencies, {[providerId]: '^1.1.0'})
 const config = join(root, 'node_modules/.campus-tsconfig.json')
 writeFileSync(config, JSON.stringify({
     extends: join(root, 'tsconfig.json'),
@@ -27,14 +28,23 @@ if (process.argv.includes('--typecheck')) process.exit(0)
 
 const validator = await build({
     stdin: {
-        contents: "export {parsePluginManifest} from './main/plugin-manifest'; export {validateArchive} from './main/plugin-archive'",
+        contents: "export {parsePluginManifest} from './main/plugin-manifest'; export {validateArchive} from './main/plugin-archive'; export {dependencyOrder} from './main/plugin-dependencies'",
         resolveDir: source
     }, bundle: true, platform: 'node', format: 'cjs', write: false, target: 'node24'
 })
 const validatorPath = join(root, 'node_modules/.campus-manifest.cjs')
 writeFileSync(validatorPath, validator.outputFiles[0].contents)
-const {parsePluginManifest, validateArchive} = createRequire(import.meta.url)(validatorPath)
-assert.deepEqual(parsePluginManifest(manifest).campusAccess, manifest.campusAccess, '请使用支持校园只读权限的 FduNav 桌面版源码')
+const {parsePluginManifest, validateArchive, dependencyOrder} = createRequire(import.meta.url)(validatorPath)
+const consumer = {manifest: parsePluginManifest(manifest), enabled: true}
+assert.deepEqual(consumer.manifest.dependencies, manifest.dependencies)
+const provider = (version, enabled = true) => ({
+    manifest: parsePluginManifest({id: providerId, name: '校园网 VPN', version, apiVersion: 2, main: 'main.js'}),
+    enabled
+})
+for (const entries of [[], [provider('1.0.0')], [provider('1.1.0', false)], [provider('2.0.0')]]) {
+    assert.throws(() => dependencyOrder([consumer, ...entries]), /需要已启用/)
+}
+assert.deepEqual(dependencyOrder([consumer, provider('1.1.0')]).map(item => item.id), [providerId, manifest.id])
 
 mkdirSync(dist, {recursive: true})
 const assets = ['plugin.json', 'index.html', 'LICENSE', 'NOTICE.md']

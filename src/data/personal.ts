@@ -1,14 +1,14 @@
 import {parseDocument} from 'htmlparser2'
 import {children, content, elements, invalid, isoDate, list, numberText, obj, read, readObject, text, totalItems} from './shared.ts'
-import type {Card, CardQuery, Dorm, Sessions} from './types.ts'
+import type {Card, CardQuery, Dorm, CampusProvider} from './types.ts'
 
-export async function loadDorm(sessions: Sessions, page = 1): Promise<Dorm> {
+export async function loadDorm(provider: CampusProvider, page = 1): Promise<Dorm> {
     if (!Number.isInteger(page) || page < 1 || page > 3334) throw new Error('用电记录页码无效。')
     const state: Dorm = {name: '', available: '', used: '', updated: '', history: [], hasMore: false, warnings: []}
     const subject = '寝室电量'
     let failure: unknown
     try {
-        const data = await readObject(sessions, 'https://zlapp.fudan.edu.cn/fudanelec/wap/default/info', subject)
+        const data = await readObject(provider, 'https://zlapp.fudan.edu.cn/fudanelec/wap/default/info', subject)
         const row = obj(data.d, subject)
         const available = numberText(row.fj_surplus, subject)
         const used = numberText(row.fj_used, subject)
@@ -23,7 +23,7 @@ export async function loadDorm(sessions: Sessions, page = 1): Promise<Dorm> {
     try {
         const subject = '寝室用电记录'
         const offset = (page - 1) * 30
-        const data = await readObject(sessions, 'https://my.fudan.edu.cn/data_tables/ykt_xszsqyydqk.json', subject,
+        const data = await readObject(provider, 'https://my.fudan.edu.cn/data_tables/ykt_xszsqyydqk.json', subject,
             {draw: '2', start: String(offset), length: '30'})
         state.history = list(data.data, subject).map(item => {
             const row = list(item, subject)
@@ -46,15 +46,15 @@ export async function loadDorm(sessions: Sessions, page = 1): Promise<Dorm> {
 
 const cardSystem = 'https://ecard.fudan.edu.cn/epay'
 
-export async function loadCard(sessions: Sessions, {start, end, page}: CardQuery): Promise<Card> {
+export async function loadCard(provider: CampusProvider, {start, end, page}: CardQuery): Promise<Card> {
     isoDate(start)
     isoDate(end)
     const days = (Date.parse(end) - Date.parse(start)) / 86400000
     if (days < 0 || days > 31) throw new Error('请按先后顺序选择日期，起止日相差不能超过 31 天。')
     if (!Number.isInteger(page) || page < 1 || page > 9999) throw new Error('消费记录页码无效。')
     const subject = '校园卡流水'
-    await read(sessions, cardSystem, subject)
-    const xml = await read(sessions, cardSystem + '/consume/query', subject, {
+    await read(provider, cardSystem, subject)
+    const xml = await read(provider, cardSystem + '/consume/query', subject, {
         aaxmlrequest: 'true', pageNo: String(page), tabNo: '1', 'pager.offset': '10', tradename: '',
         starttime: start, endtime: end, timetype: '1', _tradedirect: 'on', _csrf: 'session'
     })

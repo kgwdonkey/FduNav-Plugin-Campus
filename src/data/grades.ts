@@ -1,6 +1,6 @@
 import {DomUtils, parseDocument} from 'htmlparser2'
 import {content, elements, invalid, list, obj, read, readObject, text, totalItems} from './shared.ts'
-import type {Grade, GradeQuery, Grades, Ranking, Sessions} from './types.ts'
+import type {Grade, GradeQuery, Grades, Ranking, CampusProvider} from './types.ts'
 
 const system = 'https://fdjwgl.fudan.edu.cn/student/for-std/'
 const graduateSystem = 'https://yzsfwapp.fudan.edu.cn/gsapp/sys/wdcjapp/'
@@ -22,10 +22,10 @@ function terms(raw: string, name: string) {
     return {semesters, current}
 }
 
-async function student(sessions: Sessions) {
-    const table = terms(await read(sessions, system + 'course-table', '教务系统'), 'allSemesters')
+async function student(provider: CampusProvider) {
+    const table = terms(await read(provider, system + 'course-table', '教务系统'), 'allSemesters')
     const route = system + 'course-table/semester/' + table.current + '/print-data'
-    const data = await readObject(sessions, route, '学籍信息')
+    const data = await readObject(provider, route, '学籍信息')
     const user = obj(list(data.studentTableVms, '学籍信息')[0], '学籍信息')
     return {studentId: id(user.id, '学籍信息'), ...table}
 }
@@ -35,9 +35,9 @@ function grade(result: Grade) {
     return result
 }
 
-async function semesterGrades(sessions: Sessions, studentId: string, semester: string, term: string) {
+async function semesterGrades(provider: CampusProvider, studentId: string, semester: string, term: string) {
     const route = system + 'grade/sheet/info/' + studentId + '?semester=' + id(semester, '学期')
-    const data = await readObject(sessions, route, '学期成绩')
+    const data = await readObject(provider, route, '学期成绩')
     const map = obj(data.semesterId2studentGrades, '学期成绩')
     return list(map[semester] ?? [], '学期成绩').map(item => {
         const row = obj(item, '学期成绩')
@@ -50,9 +50,9 @@ async function semesterGrades(sessions: Sessions, studentId: string, semester: s
     })
 }
 
-async function graduateGrades(sessions: Sessions): Promise<Grades> {
-    await read(sessions, graduateSystem + '*default/index.do', '研究生教务系统')
-    const result = await readObject(sessions, graduateSystem + 'modules/xscjcx/jdjscjcx.do', '研究生成绩')
+async function graduateGrades(provider: CampusProvider): Promise<Grades> {
+    await read(provider, graduateSystem + '*default/index.do', '研究生教务系统')
+    const result = await readObject(provider, graduateSystem + 'modules/xscjcx/jdjscjcx.do', '研究生成绩')
     if (text(result.code) !== '0') throw new Error('未取得研究生成绩，请确认研究生教务系统登录状态。')
     const table = obj(obj(result.datas, '研究生成绩').jdjscjcx, '研究生成绩')
     const scores = list(table.rows, '研究生成绩').map(item => {
@@ -66,11 +66,11 @@ async function graduateGrades(sessions: Sessions): Promise<Grades> {
     return {semesters: [], semester: 'all', scores, rankings: [], warnings}
 }
 
-async function allGrades(sessions: Sessions): Promise<Grade[]> {
+async function allGrades(provider: CampusProvider): Promise<Grade[]> {
     const scores: Grade[] = []
     let previous = ''
     for (let start = 0; start < 2000; start += 100) {
-        const data = await readObject(sessions, allScores, '历年成绩', {start: String(start), length: '100'})
+        const data = await readObject(provider, allScores, '历年成绩', {start: String(start), length: '100'})
         const page = list(data.data, '历年成绩')
         const total = totalItems(data)
         if (start > 0 && (previous === JSON.stringify(page) || !page.length && total !== undefined && start < total))
@@ -126,29 +126,29 @@ function personalRanking(result: Record<string, unknown>, username?: string) {
     return {rankings: [own], rankingCount, majorCount}
 }
 
-async function gpa(sessions: Sessions, studentId: string, username?: string) {
-    const raw = await read(sessions, system + 'grade/my-gpa/search-index/' + studentId, '绩点信息')
+async function gpa(provider: CampusProvider, studentId: string, username?: string) {
+    const raw = await read(provider, system + 'grade/my-gpa/search-index/' + studentId, '绩点信息')
     const inputs = elements(parseDocument(raw), 'input')
     const field = (name: string) => id(inputs.find(e => e.attribs.name === name)?.attribs.value, '绩点信息')
     const params = new URLSearchParams({
         studentAssoc: studentId, grade: field('grade'), departmentAssoc: field('departmentAssoc'), majorAssoc: ''
     })
-    const result = await readObject(sessions, system + 'grade/my-gpa/search?' + params, '绩点排名')
+    const result = await readObject(provider, system + 'grade/my-gpa/search?' + params, '绩点排名')
     return personalRanking(result, username)
 }
 
-export async function loadGrades(sessions: Sessions, query: GradeQuery): Promise<Grades> {
-    if (query.graduate) return graduateGrades(sessions)
+export async function loadGrades(provider: CampusProvider, query: GradeQuery): Promise<Grades> {
+    if (query.graduate) return graduateGrades(provider)
     if (query.semester && query.semester !== 'all') id(query.semester, '学期')
     const warnings: string[] = []
     const result: Grades = {semesters: [], semester: 'all', scores: [], rankings: [], warnings}
     let account: Awaited<ReturnType<typeof student>>
     try {
-        account = await student(sessions)
+        account = await student(provider)
     } catch (error) {
         if (query.semester && query.semester !== 'all') throw error
         try {
-            result.scores = await allGrades(sessions)
+            result.scores = await allGrades(provider)
         } catch {
             throw error
         }
@@ -158,7 +158,7 @@ export async function loadGrades(sessions: Sessions, query: GradeQuery): Promise
     const {studentId, current} = account
     try {
         const route = system + 'grade/sheet/semester-index/' + studentId
-        const sheet = terms(await read(sessions, route, '成绩学期'), 'semester').semesters
+        const sheet = terms(await read(provider, route, '成绩学期'), 'semester').semesters
         const merged = new Map([...account.semesters, ...sheet].map(item => [item.id, item]))
         result.semesters = [...merged.values()].sort((a, b) => Number(b.id) - Number(a.id))
     } catch {
@@ -171,11 +171,11 @@ export async function loadGrades(sessions: Sessions, query: GradeQuery): Promise
     const selected = term ?? result.semesters[0]
     result.semester = requested === 'all' ? 'all' : selected.id
     try {
-        result.scores = requested === 'all' ? await allGrades(sessions)
-            : await semesterGrades(sessions, studentId, selected.id, selected.name)
+        result.scores = requested === 'all' ? await allGrades(provider)
+            : await semesterGrades(provider, studentId, selected.id, selected.name)
     } catch (error) {
         try {
-            Object.assign(result, await gpa(sessions, studentId, query.username))
+            Object.assign(result, await gpa(provider, studentId, query.username))
         } catch {
             throw error
         }
@@ -185,7 +185,7 @@ export async function loadGrades(sessions: Sessions, query: GradeQuery): Promise
         return result
     }
     try {
-        Object.assign(result, await gpa(sessions, studentId, query.username))
+        Object.assign(result, await gpa(provider, studentId, query.username))
         if (!result.rankings.length) warnings.push(result.rankingCount
             ? '排名中未能识别本人，仅显示院系统计人数和本人成绩。'
             : '校方暂未返回排名数据。')

@@ -1,15 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {resolve} from 'node:path'
-import {createRequire} from 'node:module'
-import {unlinkSync} from 'node:fs'
-import {build} from 'esbuild'
-import {fixture} from './data-fixtures.cjs'
+import {fixture, providerFixture} from './data-fixtures.cjs'
 import {buildings, departureStop, loadBus, loadCard, loadClassrooms, loadDining, loadDorm, loadGrades, loadShuttle} from '../src/data/index.ts'
-import type {Sessions} from '../src/data/types.ts'
+import type {CampusProvider} from '../src/data/types.ts'
 import {roomView} from '../src/room-filter.ts'
 
-type Input = Parameters<Sessions['fetch']>[0]
+type Input = Parameters<CampusProvider['readCampus']>[0]
 const username = '20990000001'
 const grades = {graduate: false, username}
 const date = '2026-12-23'
@@ -18,80 +14,20 @@ const card = {start: '2026-11-23', end: date, page: 1}
 
 function mock(handler: (request: Input) => string = fixture) {
     const requests: Input[] = []
-    const sessions: Sessions = {
-        async fetch(input) {
+    const provider: CampusProvider = {
+        async readCampus(input) {
             requests.push(input)
             return {ok: true, data: {ok: true, status: 200, body: handler(input), headers: {}}}
         }
     }
-    return {sessions, requests}
+    return {provider, requests}
 }
 
-const replace = (fragment: string, data: string) => mock(input => input.url.includes(fragment) ? data : fixture(input)).sessions
+const replace = (fragment: string, data: string) => mock(input => input.url.includes(fragment) ? data : fixture(input)).provider
 
-test('六项查询通过配套宿主 CampusReader 处理离线响应，验证只读路径与脱敏', async t => {
-    const host = process.env.FDUNAV_ROOT || resolve(import.meta.dirname, '../../FduNav-Desktop')
-    const outfile = resolve(import.meta.dirname, '../node_modules/.campus-reader-' + process.pid + '.cjs')
-    await build({
-        entryPoints: [resolve(host, 'src/main/campus-reader.ts')], outfile, bundle: true,
-        platform: 'node', format: 'cjs', target: 'node24',
-        plugins: [{
-            name: 'isolated-electron',
-            setup(builder) {
-                builder.onResolve({filter: /^electron$/}, () => ({path: 'electron', namespace: 'isolation'}))
-                builder.onLoad({filter: /.*/, namespace: 'isolation'}, () => ({
-                    contents: 'export const session = null, BrowserWindow = null, net = null'
-                }))
-            }
-        }]
-    })
-    t.after(() => unlinkSync(outfile))
-    const {CampusReader} = createRequire(import.meta.url)(outfile)
-    const requests: Input[] = []
-    const transport: Input[] = []
-    let hasMeta = true
-    const reader = new CampusReader({
-        getState: () => ({username}),
-        vpn: {
-            generation: 0,
-            bindRoute() { return this.request },
-            request: async (url: string, options: Input) => {
-                const request = {...options, url}
-                transport.push(request)
-                if (url.endsWith('/consume/index')) return new Response(hasMeta ? '<meta name="_csrf" content="demo_form_value">' : '')
-                if (url.endsWith('/course-table') || url.includes('/sheet/semester-index/'))
-                    return new Response('<aside>fixture-private-data</aside>' + fixture(request))
-                if (url.endsWith('/fudanelec/wap/default/info')) {
-                    const data = JSON.parse(fixture(request))
-                    data.d.realname = 'fixture-private-data'
-                    return Response.json(data)
-                }
-                if (url.includes('/my-gpa/search?')) {
-                    const data = JSON.parse(fixture(request))
-                    Object.assign(data.data[1], {code: '20990000002', name: '示例乙', gpa: 3.97, credit: 29.5})
-                    return Response.json(data)
-                }
-                return new Response(fixture(request))
-            }
-        }
-    })
-    t.after(() => reader.dispose())
-    const sessions: Sessions = {
-        async fetch(input) {
-            requests.push(input)
-            const data = await reader.query(input, {}, new AbortController().signal)
-            assert.doesNotMatch(data.body, /demo_form_value|20990000002|示例乙|fixture-private-data/)
-            if (input.url.includes('/my-gpa/search?')) {
-                const stats = JSON.parse(data.body)
-                assert.equal(stats.count, 4)
-                assert.equal(stats.majorCount, 3)
-                assert.equal(stats.data.length, 1)
-                assert.doesNotMatch(data.body, /3\.97|29\.5|统计/)
-            }
-            return {ok: true, data}
-        }
-    }
-    const undergrad = await loadGrades(sessions, grades)
+test('六项查询通过注入的 readCampus 服务，不要求插件读取凭证或提供会话字段', async () => {
+    const {provider, requests} = mock(providerFixture)
+    const undergrad = await loadGrades(provider, grades)
     assert.deepEqual(undergrad.warnings, [])
     assert.equal(undergrad.rankings.find(item => item.self)?.rank, 2)
     assert.equal(undergrad.rankings.length, 1)
@@ -99,34 +35,68 @@ test('六项查询通过配套宿主 CampusReader 处理离线响应，验证只
     assert.equal(undergrad.rankings[0].majorPercentile, '33.33%')
     assert.equal(undergrad.rankingCount, 4)
     assert.equal(undergrad.majorCount, 3)
-    assert.deepEqual((await loadGrades(sessions, {...grades, semester: 'all'})).warnings, [])
-    assert.equal((await loadGrades(sessions, {graduate: true})).scores.length, 1)
-    await loadBus(sessions, {holiday: false})
-    await loadClassrooms(sessions, rooms)
-    await loadDining(sessions)
-    assert.deepEqual((await loadDorm(sessions, 2)).warnings, [])
-    assert.equal((await loadCard(sessions, card)).pages, 2)
-    assert.equal(transport.filter(r => r.url.endsWith('/consume/index')).length, 1)
-    const payment = transport.at(-1)!
-    assert.equal(new URLSearchParams(String(payment.body)).get('_csrf'), 'demo_form_value')
-    assert.ok(transport.some(r => new URL(r.url).pathname === '/daystatus.asp' && new URL(r.url).hostname !== 'classroom.campus.invalid'))
-    hasMeta = false
-    await assert.rejects(loadCard(sessions, card), /校园卡验证/)
-    assert.equal(transport.filter(r => r.url.endsWith('/consume/query')).length, 1)
+    assert.deepEqual((await loadGrades(provider, {...grades, semester: 'all'})).warnings, [])
+    assert.equal((await loadGrades(provider, {graduate: true})).scores.length, 1)
+    await loadBus(provider, {holiday: false})
+    await loadClassrooms(provider, rooms)
+    await loadDining(provider)
+    assert.deepEqual((await loadDorm(provider, 2)).warnings, [])
+    assert.equal((await loadCard(provider, card)).pages, 2)
+    assert.equal(requests.filter(r => r.url.endsWith('/consume/index')).length, 0)
+    assert.equal(requests.filter(r => r.url.endsWith('/consume/query')).length, 1)
+    const payment = requests.at(-1)!
+    assert.equal(new URLSearchParams(String(payment.body)).get('_csrf'), 'session')
+    assert.ok(requests.some(r => r.url.startsWith('https://classroom.campus.invalid/daystatus.asp?')))
     for (const request of requests) {
-        assert.equal(request.auth, 'fudan-uis')
-        assert.equal(request.campus, true)
-        assert.equal(request.headers, undefined)
-        assert.equal(request.responseType, 'text')
+        assert.deepEqual(Object.keys(request).sort(), request.method === 'POST' ? ['body', 'method', 'url'] : ['method', 'url'])
         assert.equal(new URL(request.url).protocol, 'https:')
         if (request.method === 'POST') assert.equal(typeof request.body, 'string')
         else assert.equal(request.body, undefined)
     }
+    assert.doesNotMatch(JSON.stringify(requests), /20990000001|cookie|token|password/i)
+    const noMeta: CampusProvider = {
+        async readCampus(input) {
+            if (input.url.endsWith('/consume/query')) return {ok: false, error: '校园卡验证已过期。'}
+            return provider.readCampus(input)
+        }
+    }
+    await assert.rejects(loadCard(noMeta, card), /校园卡验证/)
+})
+
+test('连接插件缺失、取消与校方业务拒绝分别呈现，校车离线有明确标识', async () => {
+    const unavailable: CampusProvider = {readCampus: async () => ({ok: false, error: '目标插件后台不可用。'})}
+    const denied: CampusProvider = {readCampus: async () => ({ok: false, error: '校方身份验证失败。'})}
+    const cancelled: CampusProvider = {readCampus: async () => ({ok: false, error: '调用已取消。'})}
+    await assert.rejects(loadDining(unavailable), /校园网 VPN 插件服务不可用/)
+    await assert.rejects(loadDining(denied), /校方身份验证失败/)
+    await assert.rejects(loadShuttle(cancelled, {date, mode: '今天'}), /查询已取消/)
+    const bus = await loadShuttle(unavailable, {date, mode: '工作日'})
+    assert.match(bus.notice, /校园网 VPN 插件服务不可用/)
+    assert.match(bus.source, /本地/)
+    assert.ok(bus.rows.length)
+})
+
+test('跨插件服务超时、退出及无效响应不会显示为校方无数据', async () => {
+    for (const [error, message] of [
+        ['插件请求超时。', /校园查询超时/],
+        ['插件后台已停止。', /校园网 VPN 插件服务不可用/]
+    ] as const) {
+        await assert.rejects(loadDining({readCampus: async () => ({ok: false, error})}), message)
+    }
+    for (const status of [401, 403, 503, NaN]) {
+        const provider: CampusProvider = {
+            async readCampus() {
+                return {ok: true, data: {ok: true, status, body: '[]', headers: {}}}
+            }
+        }
+        await assert.rejects(loadDining(provider),
+            status === 503 ? /HTTP 503/ : Number.isNaN(status) ? /返回格式异常/ : /重新认证/)
+    }
 })
 
 test('本科默认学期、补充暑期、通过制和 GPA 并列排名', async () => {
-    const {sessions, requests} = mock()
-    const result = await loadGrades(sessions, grades)
+    const {provider, requests} = mock()
+    const result = await loadGrades(provider, grades)
     assert.equal(result.semester, '43')
     assert.deepEqual(result.semesters.map(t => t.id), ['43', '42', '41'])
     assert.equal(result.scores[0].code, 'MATH1001.01')
@@ -141,8 +111,8 @@ test('本科默认学期、补充暑期、通过制和 GPA 并列排名', async 
     assert.equal(result.rankings.find(row => row.self)?.majorPercentile, '33.33%')
     assert.ok(!JSON.stringify(result).includes(username))
     assert.ok(requests.at(-1)?.url.endsWith('studentAssoc=71234&grade=2099&departmentAssoc=27&majorAssoc='))
-    assert.equal((await loadGrades(sessions, {...grades, semester: '42'})).scores[0].name, '暑期实践')
-    assert.deepEqual((await loadGrades(sessions, {...grades, semester: '41'})).scores, [])
+    assert.equal((await loadGrades(provider, {...grades, semester: '42'})).scores[0].name, '暑期实践')
+    assert.deepEqual((await loadGrades(provider, {...grades, semester: '41'})).scores, [])
     const onlySummer = replace('/sheet/semester-index', '<select id="semester"><option value="42">暑期</option></select>')
     const merged = await loadGrades(onlySummer, grades)
     assert.deepEqual(merged.semesters.map(t => t.id), ['43', '42', '41'])
@@ -212,13 +182,13 @@ test('本人未匹配或出现重复匹配时不推断身份，保留人数与�
 })
 
 test('门户历年成绩分页、短学期与教务系统失效后的独立兜底', async () => {
-    const {sessions, requests} = mock(input => {
+    const {provider, requests} = mock(input => {
         if (!input.url.includes('bks_xx_cj')) return fixture(input)
         const start = Number(new URLSearchParams(String(input.body)).get('start'))
         return JSON.stringify({recordsFiltered: 101, data: Array.from({length: start ? 1 : 100}, (_, index) =>
             ['DEMO' + (start + index), '2026', '2026 暑期', '综合实验', 0.5, 'P', 0])})
     })
-    const result = await loadGrades(sessions, {...grades, semester: 'all'})
+    const result = await loadGrades(provider, {...grades, semester: 'all'})
     assert.equal(result.scores.length, 101)
     assert.equal(result.scores[100].code, 'DEMO100')
     assert.equal(result.scores[100].gp, '')
@@ -231,8 +201,8 @@ test('门户历年成绩分页、短学期与教务系统失效后的独立兜�
 })
 
 test('研究生使用研究生登录入口，不请求本科及院系排名', async () => {
-    const {sessions, requests} = mock()
-    const result = await loadGrades(sessions, {graduate: true})
+    const {provider, requests} = mock()
+    const result = await loadGrades(provider, {graduate: true})
     assert.equal(requests.length, 2)
     assert.ok(requests[0].url.endsWith('/*default/index.do'))
     assert.ok(requests[1].url.endsWith('/jdjscjcx.do'))
@@ -244,23 +214,23 @@ test('研究生使用研究生登录入口，不请求本科及院系排名', as
 })
 
 test('非法学期、楼宇、日期及页码在发起请求前被拦截', async () => {
-    const {sessions, requests} = mock()
-    await assert.rejects(loadGrades(sessions, {...grades, semester: '43&studentAssoc=2'}))
-    await assert.rejects(loadClassrooms(sessions, {...rooms, date: '2026-02-29'}))
-    await assert.rejects(loadClassrooms(sessions, {...rooms, building: 'HGX&c=test'}))
-    await assert.rejects(loadCard(sessions, {...card, start: '2026-10-01'}))
-    await assert.rejects(loadCard(sessions, {...card, start: '2026-12-24'}))
-    await assert.rejects(loadCard(sessions, {...card, page: -1}))
-    await assert.rejects(loadDorm(sessions, 0))
+    const {provider, requests} = mock()
+    await assert.rejects(loadGrades(provider, {...grades, semester: '43&studentAssoc=2'}))
+    await assert.rejects(loadClassrooms(provider, {...rooms, date: '2026-02-29'}))
+    await assert.rejects(loadClassrooms(provider, {...rooms, building: 'HGX&c=test'}))
+    await assert.rejects(loadCard(provider, {...card, start: '2026-10-01'}))
+    await assert.rejects(loadCard(provider, {...card, start: '2026-12-24'}))
+    await assert.rejects(loadCard(provider, {...card, page: -1}))
+    await assert.rejects(loadDorm(provider, 0))
     assert.equal(requests.length, 0)
 })
 
 test('空教室按四校区十二栋楼查询，识别非标准 JSON、容量及 13 个节次', async () => {
-    const {sessions, requests} = mock()
+    const {provider, requests} = mock()
     assert.equal(buildings.length, 12)
     assert.equal(new Set(buildings.map(b => b.campus)).size, 4)
     for (const {code} of buildings) {
-        const [first, second] = await loadClassrooms(sessions, {building: code, date})
+        const [first, second] = await loadClassrooms(provider, {building: code, date})
         assert.equal(first.name, code + '101')
         assert.equal(first.seats, 90)
         assert.equal(first.busy.length, 13)
@@ -311,8 +281,8 @@ test('空教室不将数据缺行、缺节或登录页显示为空闲', async ()
 })
 
 test('寝室余额、零用量、翻页及两个来源的独立异常', async () => {
-    const {sessions, requests} = mock()
-    const data = await loadDorm(sessions, 2)
+    const {provider, requests} = mock()
+    const data = await loadDorm(provider, 2)
     assert.equal(data.available, '42.5')
     assert.equal(data.history[1].amount, '0')
     assert.equal(data.hasMore, false)
@@ -324,12 +294,12 @@ test('寝室余额、零用量、翻页及两个来源的独立异常', async ()
     assert.equal(noHistory.used, '110.3')
     assert.equal(noHistory.warnings.length, 1)
     assert.equal(noHistory.historyUnavailable, true)
-    await assert.rejects(loadDorm(mock(() => '{}').sessions))
+    await assert.rejects(loadDorm(mock(() => '{}').provider))
 })
 
-test('校园卡查询使用宿主会话占位符及只读指定表单，分页和金额保留原方向', async () => {
-    const {sessions, requests} = mock()
-    const data = await loadCard(sessions, {...card, page: 2})
+test('校园卡查询使用连接插件会话占位符及只读指定表单，分页和金额保留原方向', async () => {
+    const {provider, requests} = mock()
+    const data = await loadCard(provider, {...card, page: 2})
     assert.equal(data.pages, 2)
     assert.deepEqual(data.records, [{time: date + ' 12:08:09', type: '消费', location: '北区食堂', payment: '-12.50'}])
     assert.deepEqual(requests.map(r => r.method), ['GET', 'POST'])
@@ -337,13 +307,13 @@ test('校园卡查询使用宿主会话占位符及只读指定表单，分页�
         aaxmlrequest: 'true', pageNo: '2', tabNo: '1', 'pager.offset': '10', tradename: '',
         starttime: card.start, endtime: card.end, timetype: '1', _tradedirect: 'on', _csrf: 'session'
     })
-    const plus = await loadCard(mock(r => fixture(r).replace('-12.50', '￥+105.00元')).sessions, card)
+    const plus = await loadCard(mock(r => fixture(r).replace('-12.50', '￥+105.00元')).provider, card)
     assert.equal(plus.records[0].payment, '+105.00')
-    const recharge = await loadCard(mock(r => fixture(r).replace('消费', '充值').replace('-12.50', '32.00')).sessions, card)
+    const recharge = await loadCard(mock(r => fixture(r).replace('消费', '充值').replace('-12.50', '32.00')).provider, card)
     assert.equal(recharge.records[0].payment, '+32.00')
-    const unsigned = await loadCard(mock(r => fixture(r).replace('-12.50', '12.50')).sessions, card)
+    const unsigned = await loadCard(mock(r => fixture(r).replace('-12.50', '12.50')).provider, card)
     assert.equal(unsigned.records[0].payment, '-12.50')
-    await assert.rejects(loadCard(sessions, {...card, page: 3}), /页数/)
+    await assert.rejects(loadCard(provider, {...card, page: 3}), /页数/)
 })
 
 test('校园卡不会将异常页当成空交易', async () => {
@@ -352,7 +322,7 @@ test('校园卡不会将异常页当成空交易', async () => {
 })
 
 test('食堂识别四个校区、校方转义换行、峰值和零刷卡', async () => {
-    const data = await loadDining(mock().sessions)
+    const data = await loadDining(mock().provider)
     assert.deepEqual([...new Set(data.map(r => r.campus))], ['邯郸', '枫林', '江湾', '张江'])
     assert.deepEqual(data[0], {campus: '邯郸', hall: '北区食堂', name: '北区 · 一楼', current: 12, peak: 100})
     assert.equal(data[1].current, 0)
@@ -360,7 +330,7 @@ test('食堂识别四个校区、校方转义换行、峰值和零刷卡', async
 })
 
 test('食堂支持四区同名档口、显式校区和额外 ID 列，空校区不造成后续错位', async () => {
-    const list = (text: string) => loadDining(mock(() => '<script>' + text + '</script>').sessions)
+    const list = (text: string) => loadDining(mock(() => '<script>' + text + '</script>').provider)
     const byOrder = await list('["一楼"],[1],[90],[],[],[],["一楼"],[3],[90],["一楼"],[5],[90]')
     assert.deepEqual(byOrder.map(row => [row.campus, row.current]), [['邯郸', 1], ['江湾', 3], ['张江', 5]])
     const mixed = await list('halls=["旦苑一楼","张江一楼","江湾二楼","枫林一楼"];diningIds=[17,18,19,20];current=[5,3,2,1];peak=[7,8,9,10]')
@@ -375,42 +345,42 @@ test('食堂拒绝非标量脚本、冲突数据和开放时段外响应', async
         '<script>name=["旦苑"];cur=[6];peak=[5]</script>',
         '<script>name=["旦苑"];cur=[1,2];peak=[5]</script>',
         '<script>name=["旦苑"];ids=[1];other=[5]</script>'
-    ]) await assert.rejects(loadDining(mock(() => html).sessions))
-    await assert.rejects(loadDining(mock(() => '仅在用餐时段开放').sessions), /开放时段/)
+    ]) await assert.rejects(loadDining(mock(() => html).provider))
+    await assert.rejects(loadDining(mock(() => '仅在用餐时段开放').provider), /开放时段/)
 })
 
 test('校车工作日、节假日、双向及单边发车时间', async () => {
-    const {sessions, requests} = mock()
-    const list = await loadBus(sessions, {holiday: true})
+    const {provider, requests} = mock()
+    const list = await loadBus(provider, {holiday: true})
     assert.deepEqual(list.map(row => row.direction), ['↔', '←', '→'])
     assert.equal(list[0].startTime, '08:10')
     assert.equal(list[1].endTime, '11:00')
     assert.ok(list.every(row => row.holiday))
-    assert.ok((await loadBus(sessions, {holiday: false})).every(row => !row.holiday))
+    assert.ok((await loadBus(provider, {holiday: false})).every(row => !row.holiday))
     assert.deepEqual(requests.map(r => r.body), ['holiday=1', 'holiday=0'])
-    await assert.rejects(loadBus(mock(r => fixture(r).replace('08.10', '08:60')).sessions, {holiday: false}), /时刻/)
+    await assert.rejects(loadBus(mock(r => fixture(r).replace('08.10', '08:60')).provider, {holiday: false}), /时刻/)
 })
 
 test('班表在线成功即使用校方数据，空列表不补入旧班次，未登录时不访问学校', async () => {
-    const {sessions, requests} = mock()
-    const online = await loadShuttle(sessions, {date, mode: '今天'})
+    const {provider, requests} = mock()
+    const online = await loadShuttle(provider, {date, mode: '今天'})
     assert.equal(online.rows.length, 3)
     assert.equal(online.source, '校方在线班表')
     assert.equal(online.predict, true)
-    const empty = await loadShuttle(mock(() => '{"d":{"data":[]}}').sessions, {date, mode: '今天'})
+    const empty = await loadShuttle(mock(() => '{"d":{"data":[]}}').provider, {date, mode: '今天'})
     assert.equal(empty.rows.length, 0)
     assert.equal(empty.source, '校方在线班表')
-    const offline = await loadShuttle(sessions, {date, mode: '今天', offline: true})
+    const offline = await loadShuttle(provider, {date, mode: '今天', offline: true})
     assert.match(offline.notice, /未登录/)
     assert.equal(offline.source, '本地班表 · 2026 秋季')
     assert.equal(requests.length, 1)
-    const refused = await loadShuttle(mock(() => '<title>登录</title>').sessions, {date, mode: '今天'})
+    const refused = await loadShuttle(mock(() => '<title>登录</title>').provider, {date, mode: '今天'})
     assert.match(refused.notice, /未能获取在线校车班表.*登录/)
     assert.equal(refused.rows.length, offline.rows.length)
 })
 
 test('本地班表应用 12 月 19 日生效的双向调整，十二条方向覆盖七个上车点', async () => {
-    const local = (date: string, mode: string) => loadShuttle(mock().sessions, {date, mode, offline: true})
+    const local = (date: string, mode: string) => loadShuttle(mock().provider, {date, mode, offline: true})
     assert.equal((await local('2026-12-18', '工作日')).rows.length, 183)
     assert.equal((await local('2026-12-18', '节假日')).rows.length, 43)
     const work = await local(date, '工作日')
@@ -432,7 +402,7 @@ test('本地班表应用 12 月 19 日生效的双向调整，十二条方向覆
 })
 
 test('本地班表在有效期外或专项假期禁用自动预测，保留常规表参考', async () => {
-    const local = (date: string, mode = '今天') => loadShuttle(mock().sessions, {date, mode, offline: true})
+    const local = (date: string, mode = '今天') => loadShuttle(mock().provider, {date, mode, offline: true})
     assert.equal((await local('2026-09-20')).holiday, false)
     assert.equal((await local('2027-01-09')).predict, true)
     const expired = await local('2027-01-09', '明天')
@@ -446,9 +416,9 @@ test('本地班表在有效期外或专项假期禁用自动预测，保留常�
 })
 
 test('SDK 失败、拒绝访问、过大响应不进入解析器', async () => {
-    const denied: Sessions = {fetch: async () => ({ok: false, error: '未授权'})}
+    const denied: CampusProvider = {readCampus: async () => ({ok: false, error: '未授权'})}
     await assert.rejects(loadDining(denied), /未授权/)
-    const refused: Sessions = {fetch: async () => ({ok: true, data: {ok: false, status: 403, headers: {}, body: ''}})}
+    const refused: CampusProvider = {readCampus: async () => ({ok: true, data: {ok: false, status: 403, headers: {}, body: ''}})}
     await assert.rejects(loadDining(refused), /没有访问权限/)
-    await assert.rejects(loadDining(mock(() => 'x'.repeat(8 * 1024 * 1024 + 1)).sessions), /格式/)
+    await assert.rejects(loadDining(mock(() => 'x'.repeat(8 * 1024 * 1024 + 1)).provider), /格式/)
 })

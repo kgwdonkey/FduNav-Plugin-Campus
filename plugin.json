@@ -2,11 +2,11 @@
   "apiVersion": 2,
   "id": "io.github.kgwdonkey.campus",
   "name": "校园服务",
-  "version": "1.0.0",
-  "description": "查询校车、空教室、食堂就餐指数、寝室用电、校园卡流水和成绩排名。需支持校园只读权限的 FduNav 桌面版。",
-  "campusAccess": [
-    "read"
-  ],
+  "version": "1.1.0",
+  "description": "查询校车、空教室、食堂就餐指数、寝室用电、校园卡流水和成绩排名。请先启用校园网 VPN 1.1.x 或更高的 1.x 版本，校内可直连。",
+  "dependencies": {
+    "io.github.kgwdonkey.campus-vpn": "^1.1.0"
+  },
   "pages": [
     {
       "id": "campus",

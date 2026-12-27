@@ -1,5 +1,5 @@
 import {invalid, read} from './shared.ts'
-import type {Dining, Sessions} from './types.ts'
+import type {Dining, CampusProvider} from './types.ts'
 import {campusNames} from './travel.ts'
 
 function literals(raw: string) {
@@ -29,8 +29,8 @@ function namedCampus(name: string) {
     return campusNames.find(campus => name.startsWith(campus))
 }
 
-export async function loadDining(sessions: Sessions): Promise<Dining[]> {
-    const html = await read(sessions, 'https://my.fudan.edu.cn/simple_list/stqk', '食堂就餐指数')
+export async function loadDining(provider: CampusProvider): Promise<Dining[]> {
+    const html = await read(provider, 'https://my.fudan.edu.cn/simple_list/stqk', '食堂就餐指数')
     const result = new Map<string, Dining>()
     let area = 0
     for (const script of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {

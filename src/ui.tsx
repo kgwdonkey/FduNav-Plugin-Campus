@@ -1,9 +1,13 @@
-import type {PageContext} from '@host/plugin-sdk'
+import type {PageContext, Result} from '@host/plugin-sdk'
 import {type ComponentChildren, createContext} from 'preact'
 import {useContext, useEffect, useLayoutEffect, useState} from 'preact/hooks'
-import type {Sessions} from './data/types'
+import type {CampusProvider} from './data/types'
+
+export const providerId = 'io.github.kgwdonkey.campus-vpn'
+type NetworkService = CampusProvider & {waitingForLogin(): Promise<Result<boolean>>}
 
 const paths = {
+    network: 'M3 4h18v13H3zM12 17v4M8 21h8',
     bus: 'M4 17V6c0-2 2-3 8-3s8 1 8 3v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM4 7h16M4 13h16M8 16h.1M16 16h.1M6 19v2M18 19v2',
     rooms: 'M3 21h18M5 21V4l11-2v19M16 7h3v14M9 8h3M9 12h3M10 21v-5',
     dining: 'M4 3v6a3 3 0 0 0 6 0V3M7 3v18M19 21V3c-4 0-5 6-5 11h5',
@@ -58,31 +62,31 @@ function safeError(error: unknown, username: string) {
 
 type Loaded<T> = {key: string; data?: T; error?: string; time?: string}
 
-export function useQuery<T>(request: (s: Sessions) => Promise<T>, params: unknown = null) {
+export function useQuery<T>(request: (s: CampusProvider) => Promise<T>, params: unknown = null) {
     const {ctx, user, invalidate} = useContext(Account)
     const [revision, change] = useState(0)
     const key = JSON.stringify([params, revision])
     const [loaded, show] = useState<Loaded<T>>({key: ''})
     useLayoutEffect(() => {
         let active = true
-        const pending = new Set<string>()
-        const sessions: Sessions = {
-            async fetch(input) {
+        const controller = new AbortController()
+        const provider = ctx.services.use<NetworkService>(providerId, controller.signal)
+        const reader: CampusProvider = {
+            async readCampus(input) {
                 if (!active || !user) throw new Error('查询已取消。')
-                const requestId = crypto.randomUUID()
-                pending.add(requestId)
-                try {
-                    const result = await ctx.sessions.fetch({...input, requestId})
-                    if (!active) throw new Error('查询已取消。')
-                    return result
-                } finally {
-                    pending.delete(requestId)
+                let result = await provider.readCampus(input)
+                for (let n = 0; n < 4 && active && !result.ok && result.error === '插件请求超时。'; n++) {
+                    const state = await provider.waitingForLogin()
+                    if (!active || !state.ok || !state.data) break
+                    result = await provider.readCampus(input)
                 }
+                if (!active) throw new Error('查询已取消。')
+                return result
             }
         }
         async function load() {
             try {
-                const data = await request(sessions)
+                const data = await request(reader)
                 if (!active) return
                 const status = user && await ctx.sessions.status('fudan-uis')
                 if (!active) return
@@ -98,7 +102,7 @@ export function useQuery<T>(request: (s: Sessions) => Promise<T>, params: unknow
         void load()
         return () => {
             active = false
-            for (const requestId of pending) void ctx.sessions.abort(requestId)
+            controller.abort()
         }
     }, [key, user, ctx])
     const ready = loaded.key === key

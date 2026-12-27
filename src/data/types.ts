@@ -1,6 +1,21 @@
-import type {PageContext} from '@host/plugin-sdk'
+import type {Result} from '@host/plugin-sdk'
 
-export type Sessions = Pick<PageContext['sessions'], 'fetch'>
+export interface CampusRequest {
+    url: string
+    method?: 'GET' | 'POST'
+    body?: string
+}
+
+export interface CampusReply {
+    ok: boolean
+    status: number
+    headers: Record<string, string>
+    body: string
+}
+
+export interface CampusProvider {
+    readCampus(input: CampusRequest): Promise<Result<CampusReply>>
+}
 
 export interface GradeQuery {
     graduate: boolean

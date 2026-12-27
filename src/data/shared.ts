@@ -1,6 +1,6 @@
 import {DomUtils, parseDocument} from 'htmlparser2'
 import type {Element} from 'domhandler'
-import type {Sessions} from './types.ts'
+import type {CampusProvider} from './types.ts'
 
 export type Row = Record<string, unknown>
 
@@ -42,12 +42,21 @@ export function parse(raw: string, subject: string): unknown {
     }
 }
 
-export async function read(sessions: Sessions, url: string, subject: string, form?: Record<string, string>) {
-    const result = await sessions.fetch({
-        url, auth: 'fudan-uis', campus: true, responseType: 'text',
+export async function read(provider: CampusProvider, url: string, subject: string, form?: Record<string, string>) {
+    const result = await provider.readCampus({
+        url,
         ...form ? {method: 'POST', body: new URLSearchParams(form).toString()} : {method: 'GET'}
     })
-    if (!result.ok) throw new Error(result.error || subject + '暂不可用。')
+    if (!result.ok) {
+        const message = result.error || ''
+        if (/目标插件后台不可用|插件后台未就绪|未提供请求的服务|未声明依赖|插件未启用|依赖后台不可用|后台已退出|插件后台已停止|插件连接已关闭|未返回有效的 Result/.test(message)) {
+            throw new Error('校园网 VPN 插件服务不可用，请先在插件管理中启用或更新至兼容版本。')
+        }
+        if (/调用已取消|插件请求已取消/.test(message)) throw new Error('查询已取消。')
+        if (/插件请求超时/.test(message)) throw new Error('校园查询超时，请到校园网 VPN 完成验证后重试。')
+        throw new Error(message || subject + '暂不可用。')
+    }
+    if (!result.data || typeof result.data.ok !== 'boolean' || !Number.isInteger(result.data.status)) invalid(subject)
     const {status, ok, body} = result.data
     if (status === 401 || status === 403) throw new Error(subject + '需要重新认证或没有访问权限。')
     if (!ok || status < 200 || status >= 300) throw new Error(subject + '请求失败（HTTP ' + status + '）。')
@@ -57,8 +66,8 @@ export async function read(sessions: Sessions, url: string, subject: string, for
     return body
 }
 
-export async function readObject(sessions: Sessions, url: string, subject: string, form?: Record<string, string>) {
-    const data = obj(parse(await read(sessions, url, subject, form), subject), subject)
+export async function readObject(provider: CampusProvider, url: string, subject: string, form?: Record<string, string>) {
+    const data = obj(parse(await read(provider, url, subject, form), subject), subject)
     if (data.e != null && text(data.e) !== '0') throw new Error(subject + '暂不可用，请确认校方授权。')
     return data
 }

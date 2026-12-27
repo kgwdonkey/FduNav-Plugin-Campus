@@ -6,7 +6,7 @@ const {tmpdir} = require('node:os')
 const {dirname, join, resolve} = require('node:path')
 const {setTimeout: delay} = require('node:timers/promises')
 const {unzipSync} = require('fflate')
-const {fixture} = require('./data-fixtures.cjs')
+const {providerFixture} = require('./data-fixtures.cjs')
 const host = resolve(process.env.FDUNAV_ROOT || '../FduNav-Desktop')
 const profilePrefix = join(tmpdir(), 'fdunav-campus-ui-')
 const profile = process.env.CAMPUS_TEST_DIR
@@ -17,11 +17,6 @@ if (!process.versions.electron) {
     const env = {...process.env, CAMPUS_TEST_DIR: dir}
     delete env.ELECTRON_RUN_AS_NODE
     try {
-        require('esbuild').buildSync({
-            entryPoints: [join(host, 'src/main/campus-policy.ts')],
-            outfile: join(dir, 'policy.cjs'),
-            platform: 'node', bundle: true, format: 'cjs', target: 'node24'
-        })
         execFileSync(electron, [__filename, '--user-data-dir=' + dir], {env, windowsHide: true, stdio: 'inherit', timeout: 85000})
     } finally {
         assert.equal(dirname(resolve(dir)), resolve(tmpdir()))
@@ -33,11 +28,10 @@ if (!process.versions.electron) {
 
 assert.ok(profile.startsWith(profilePrefix))
 const {app, BrowserWindow, protocol} = require('electron')
-const {campusResult, campusTarget} = require(join(profile, 'policy.cjs'))
 const archive = unzipSync(readFileSync('package.zip'))
 const manifest = JSON.parse(Buffer.from(archive['plugin.json']).toString())
 const tokens = readFileSync(join(host, 'src/renderer/src/styles/tokens.css'), 'utf8')
-const scope = {}
+assert.deepEqual(manifest.dependencies, {'io.github.kgwdonkey.campus-vpn':'^1.1.0'})
 const failures = []
 const user = '20990000001'
 let requests = 0
@@ -55,11 +49,8 @@ function handle(req) {
     if (url.hostname === 'fixture.test') {
         if (url.pathname === '/read') return req.json().then(input => {
             try {
-                assert.equal(input.campus, true)
-                assert.equal(input.auth, 'fudan-uis')
-                assert.ok(campusTarget(input, scope))
                 requests++
-                return new Response(campusResult(input.url, fixture(input), scope, user))
+                return new Response(providerFixture(input))
             } catch (error) {
                 failures.push(error)
                 return new Response('模拟接口失败', {status: 502})
@@ -78,7 +69,8 @@ function handle(req) {
 function mount(manifest, tokens, user) {
     const frame = document.querySelector('iframe')
     const origin = 'fdunav-plugin://' + manifest.id
-    const test = window.test = {logged: false, fault: '', aborts: 0, settings: 0, links: []}
+    const test = window.test = {logged: false, fault: '', aborts: 0, routes: [], links: [], invalidCall: false}
+    const provider = 'io.github.kgwdonkey.campus-vpn'
     frame.onload = () => {
         const {port1, port2} = new MessageChannel()
         const send = message => port1.postMessage(message)
@@ -87,17 +79,37 @@ function mount(manifest, tokens, user) {
             send({type: 'signal', name: 'host:account.changed', value: {status: logged ? 'signed-in' : 'signed-out'}})
         }
         test.theme = value => send({type: 'signal', name: 'host:theme.changed', value})
+        test.routeChange = () => send({type:'signal',name:'public:' + provider + ':route.changed', value:{}})
         port1.onmessage = async ({data}) => {
             if (data.type !== 'request') return
-            const [action, input] = data.args
+            const [action, arg, payload, token] = data.args
             const respond = value => send({type: 'result', id: data.id, ok: true, value})
             const ok = data => respond({ok: true, data})
-            if (action === 'auth.status') return ok({signedIn: test.logged, account: test.logged ? user : null})
+            if (action === 'auth.status' && arg === 'fudan-uis') return ok({signedIn: test.logged, account: test.logged ? user : null})
             if (action === 'preferences:get-messages') return ok({campus: '邯郸校区', educationLevel: 'undergraduate'})
-            if (action === 'plugins:open-link') {test.links.push(input); return ok()}
-            if (action === 'net.abort') {test.aborts++; return ok()}
-            if (data.method === 'navigate') {test.settings++; return ok()}
-            if (action !== 'net.fetch') return respond({ok: false, error: '意外请求'})
+            if (action === 'plugins:open-link') {test.links.push(arg); return ok()}
+            if (data.method === 'cancel' && action === test.holdToken) {test.aborts++; return ok()}
+            if (data.method === 'navigate') {
+                test.routes.push(action)
+                if (test.fault === 'noPage') return respond({ok:false,error:'未找到页面'})
+                return ok()
+            }
+            if (data.method === 'call' && action === provider && arg === 'waitingForLogin' && !payload.length) {
+                test.authChecks = (test.authChecks ?? 0) + 1
+                const waiting = test.fault === 'slowLogin'
+                if (waiting) test.fault = ''
+                return ok(waiting)
+            }
+            if (data.method !== 'call' || action !== provider || arg !== 'readCampus' || typeof token !== 'string' ||
+                !token || !Array.isArray(payload) || payload.length !== 1) {
+                test.invalidCall = true
+                return respond({ok: false, error: '意外请求'})
+            }
+            if (test.fault === 'noService') return respond({ok:false,error:'目标插件后台不可用。'})
+            const [input] = payload
+            if (test.fault === 'slowLogin' || test.fault === 'timeout') {
+                return respond({ok:false, error:'插件请求超时。'})
+            }
             if (test.fault === 'error') return respond({ok: false, error: '请重新登录。'})
             const res = await fetch('/read', {method: 'POST', body: JSON.stringify(input)})
             let body = await res.text()
@@ -106,7 +118,7 @@ function mount(manifest, tokens, user) {
                 body = '{"data":[],"count":4,"majorCount":0}'
             if (test.fault === 'partial' && input.url.includes('/sheet/info/')) body = '不可用'
             const finish = () => ok({status: res.status, ok: res.ok, headers: {}, body})
-            if (test.fault === 'hold') test.resume = finish
+            if (test.fault === 'hold') { test.holdToken = token; test.resume = finish }
             else finish()
         }
         frame.contentWindow.postMessage({
@@ -168,9 +180,18 @@ async function run() {
     await visible('请登录复旦统一身份账号')
     assert.equal(requests, 0)
     await click('账号设置')
-    await wait(() => outside('test.settings === 1'), '账号跳转')
-    await outside('test.login(true)')
+    await wait(() => outside('test.routes.at(-1) === "settings.account"'), '账号跳转')
+    await click('校园网 VPN')
+    await wait(() => outside('test.routes.at(-1) === "plugin.io.github.kgwdonkey.campus-vpn/network"'), '打开配套插件')
+    await outside('test.fault = "noPage"')
+    await click('校园网 VPN')
+    await visible('校园网 VPN 页面不可用')
+    await outside('test.fault = ""')
+    await click('插件管理')
+    await wait(() => outside('test.routes.at(-1) === "settings.plugins"'), '跳转插件管理')
+    await outside('test.fault = "slowLogin"; test.login(true)')
     await visible('校方在线班表')
+    assert.equal(await outside('test.authChecks'), 1)
     if (!(await contents()).includes('08:10')) await click('工作日')
     await visible('08:10')
     await visible('日月西路')
@@ -187,6 +208,10 @@ async function run() {
     await visible('08:40')
     await click('节假日')
     await visible('08:40')
+    await outside('test.fault = "timeout"')
+    await click('刷新')
+    await visible('未能获取在线校车班表')
+    assert.equal(await outside('test.authChecks'), 2)
     await outside('test.fault = "empty"')
     await click('刷新')
     await visible('暂无车次')
@@ -196,6 +221,10 @@ async function run() {
     await visible('本地班表')
     await click('空教室')
     await visible('请重新登录')
+    await outside('test.fault = "noService"')
+    await click('重试')
+    await visible('校园网 VPN 插件服务不可用')
+    await snapshot('connection-unavailable')
     await outside('test.fault = ""')
     await click('重试')
     await visible('匹配 2 间')
@@ -226,6 +255,11 @@ async function run() {
     await visible('旦苑食堂')
     await click('成绩排名')
     await visible('数学分析')
+    await visible('3.88')
+    await outside('test.routeChange()')
+    await visible('校园网连接已变化')
+    assert.ok(!(await contents()).includes('3.88'))
+    await click('重新查询')
     await visible('3.88')
     await visible('院系 4 人')
     await visible('同专业 3 人')
@@ -276,13 +310,14 @@ async function run() {
     await outside('test.resume()')
     await delay(150)
     assert.ok(!(await contents()).includes('张江餐厅'))
+    assert.equal(await outside('test.invalidCall'), false)
     const initialCount = requests
     await win.loadURL('fdunav-plugin://fixture.test/unsupported')
-    await outside('(' + mount.toString() + ')(...' + JSON.stringify([{...manifest, campusAccess: undefined}, tokens, user]) + ')')
-    await visible('当前版本不支持校园服务')
+    await outside('(' + mount.toString() + ')(...' + JSON.stringify([{...manifest, dependencies: undefined}, tokens, user]) + ')')
+    await visible('未检测到配套依赖')
     assert.equal(requests, initialCount)
     assert.equal(failures.length, 0)
-    console.log('PASS API 2, 6 services, error/empty/partial, account switch, privacy, dark/narrow, incompatible host, policy-checked requests:', requests)
+    console.log('PASS API 2, 6 services, error/empty/partial, account switch, privacy, dark/narrow, service availability, navigation, cancellation, injected requests:', requests)
     win.destroy()
 }
 app.whenReady().then(run).then(() => app.exit(0)).catch(error => {
